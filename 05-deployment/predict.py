@@ -1,51 +1,32 @@
-from __future__ import annotations
-
-import hashlib
-import os
 import pickle
-from pathlib import Path
-from typing import Any
 
-from fastapi import FastAPI
-from pydantic import BaseModel
-
-from model import DEFAULTS_PATH, normalize_record
+from flask import Flask
+from flask import request
+from flask import jsonify
 
 
-MODEL_PATH = Path(os.getenv("MODEL_PATH", Path(__file__).with_name("pipeline.bin")))
-with MODEL_PATH.open("rb") as model_file:
-    pipeline = pickle.load(model_file)
-MODEL_SHA256 = hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest()
-FEATURE_DEFAULTS_SHA256 = hashlib.sha256(DEFAULTS_PATH.read_bytes()).hexdigest()
+model_file = 'model_C=1.0.bin'
 
-app = FastAPI(title="ML Zoomcamp 2026 lead scoring")
+with open(model_file, 'rb') as f_in:
+    dv, model = pickle.load(f_in)
 
+app = Flask('churn')
 
-class Lead(BaseModel):
-    lead_source: str | None = None
-    industry: str | None = None
-    employment_status: str | None = None
-    location: str | None = None
-    number_of_courses_viewed: int | None = None
-    annual_income: float | None = None
-    interaction_count: int | None = None
-    lead_score: float | None = None
+@app.route('/predict', methods=['POST'])
+def predict():
+    customer = request.get_json()
 
+    X = dv.transform([customer])
+    y_pred = model.predict_proba(X)[0, 1]
+    churn = y_pred >= 0.5
 
-@app.get("/health")
-def health() -> dict[str, Any]:
-    return {
-        "status": "ok",
-        "model_sha256": MODEL_SHA256,
-        "feature_defaults_sha256": FEATURE_DEFAULTS_SHA256,
+    result = {
+        'churn_probability': float(y_pred),
+        'churn': bool(churn)
     }
 
+    return jsonify(result)
 
-@app.post("/predict")
-def predict(lead: Lead) -> dict[str, Any]:
-    record = normalize_record(lead.model_dump())
-    probability = float(pipeline.predict_proba([record])[0, 1])
-    return {
-        "conversion_probability": round(probability, 6),
-        "conversion": probability >= 0.5,
-    }
+
+if __name__ == "__main__":
+    app.run(debug=True, host='0.0.0.0', port=9696)
